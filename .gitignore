@@ -1,0 +1,7 @@
+# Your keys, settings, saved voice clips and recordings live here. Never commit it.
+data/
+tools/ffmpeg.exe
+node_modules/
+*.log
+.env
+.claude/

@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Virtual DJ</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23171922'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23ffb347' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23ff5d5d'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1 id="stationTitle">Virtual DJ</h1>
+        <p class="sub">with <span id="djTitle">your DJ</span></p>
+      </div>
+    </div>
+    <div class="chips">
+      <span class="chip" id="chipWeather" hidden></span>
+      <button class="chip chip-btn" id="chipVoice" type="button" title="How much of today's free AI voice is used">AI voice</button>
+    </div>
+    <div class="actions">
+      <button class="btn btn-live" id="btnLive" type="button"><span class="dot"></span><span id="btnLiveLabel">Go Live</span></button>
+      <button class="btn" id="btnSettings" type="button">Settings</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="left">
+      <!-- The stage is what viewers see when you go live. -->
+      <div class="stage" id="stage">
+        <div class="stage-player">
+          <div id="player"></div>
+          <div class="stage-idle" id="stageIdle">
+            <div class="idle-disc" aria-hidden="true"></div>
+            <p id="idleText">Paste a YouTube playlist link to start your show</p>
+          </div>
+        </div>
+        <aside class="stage-side">
+          <div class="side-top">
+            <span class="onair" id="onAir">OFF AIR</span>
+            <div class="side-station" id="sideStation">Virtual DJ</div>
+          </div>
+          <div class="side-clock">
+            <div class="clock" id="sideClock">--:--</div>
+            <div class="date" id="sideDate"></div>
+            <div class="wx" id="sideWeather"></div>
+          </div>
+          <div class="side-next">
+            <div class="label" id="lblNext">Up next</div>
+            <ol id="upNext"></ol>
+          </div>
+        </aside>
+        <footer class="stage-bar">
+          <div class="eq" id="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="np">
+            <div class="np-line" id="npLine">
+              <span class="np-title" id="npTitle">Nothing playing yet</span>
+              <span class="np-artist" id="npArtist"></span>
+            </div>
+            <div class="caption" id="caption" hidden><span class="who" id="captionWho">DJ</span><span id="captionText"></span></div>
+          </div>
+        </footer>
+      </div>
+
+      <div class="card transport">
+        <div class="seekrow">
+          <span class="time" id="timeCur">0:00</span>
+          <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position in the song">
+          <span class="time" id="timeDur">0:00</span>
+        </div>
+        <div class="controls">
+          <div class="group">
+            <button class="icon" id="btnPrev" type="button" title="Previous song" aria-label="Previous song">
+              <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+            </button>
+            <button class="icon play" id="btnPlay" type="button" title="Play" aria-label="Play">
+              <svg viewBox="0 0 24 24" id="icoPlay"><path d="M7 4v16l14-8z"/></svg>
+              <svg viewBox="0 0 24 24" id="icoPause" hidden><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+            </button>
+            <button class="icon" id="btnNext" type="button" title="Next song" aria-label="Next song">
+              <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+            </button>
+          </div>
+          <button class="btn btn-accent" id="btnTalk" type="button" title="Have the DJ say something over the music right now">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V22h2v-3.1A7 7 0 0 0 19 12z"/></svg>
+            <span id="btnTalkLabel">DJ, talk now</span>
+          </button>
+          <label class="switch" title="When on, the DJ talks between songs by themself">
+            <input type="checkbox" id="tglAuto"><span class="track"></span><span>Auto DJ</span>
+          </label>
+          <div class="langseg" id="langSeg" role="group" aria-label="The language the DJ speaks">
+            <button type="button" data-lang="English" aria-pressed="false" title="The DJ speaks English">EN</button>
+            <button type="button" data-lang="Thai" aria-pressed="false" title="The DJ speaks Thai" lang="th">ไทย</button>
+            <button type="button" data-lang="Japanese" aria-pressed="false" title="The DJ speaks Japanese" lang="ja">日本語</button>
+          </div>
+          <div class="group toggles">
+            <button class="pill" id="tglShuffle" type="button" aria-pressed="false">Shuffle</button>
+            <button class="pill" id="tglLoop" type="button" aria-pressed="false">Repeat</button>
+          </div>
+          <div class="vols">
+            <label>Music <input type="range" id="volMusic" min="0" max="100" value="80"></label>
+            <label>DJ voice <input type="range" id="volVoice" min="0" max="100" value="100"></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card tell">
+        <label class="card-title" for="tellText">Tell the DJ</label>
+        <div class="tellrow">
+          <textarea id="tellText" rows="2" maxlength="300" placeholder="A shout-out, a birthday, an announcement…  e.g. “Happy birthday to Mali from all of us!”"></textarea>
+          <div class="tellbtns">
+            <button class="btn btn-accent" id="btnSayNow" type="button" title="The DJ reads these exact words right now, over the music">Say it now</button>
+            <button class="btn" id="btnMention" type="button" title="The DJ works this into the next break in their own words">In the next break</button>
+          </div>
+        </div>
+        <div class="mentions" id="mentions"></div>
+      </div>
+    </section>
+
+    <section class="right">
+      <form class="card loader" id="loadForm">
+        <label class="card-title" for="loadInput">YouTube playlist or song link</label>
+        <div class="loadrow">
+          <input type="text" id="loadInput" placeholder="https://www.youtube.com/playlist?list=…" autocomplete="off" spellcheck="false">
+          <button class="btn btn-accent" id="btnLoad" type="submit">Load</button>
+        </div>
+        <p class="hint" id="loadHint">A playlist link replaces the queue. A single song link is added to the end.</p>
+      </form>
+
+      <div class="card panel">
+        <nav class="tabs" role="tablist">
+          <button class="tab is-on" role="tab" data-tab="queue" type="button">Queue <span class="count" id="countQueue"></span></button>
+          <button class="tab" role="tab" data-tab="ads" type="button">Commercials <span class="count" id="countAds"></span></button>
+          <button class="tab" role="tab" data-tab="log" type="button">DJ log</button>
+        </nav>
+
+        <div class="tabpane" id="pane-queue">
+          <div class="empty" id="queueEmpty">
+            <h3>Start your show in three steps</h3>
+            <ol>
+              <li>Paste a <b>YouTube playlist link</b> above and press Load.</li>
+              <li>Press <b>Play</b>. Your DJ introduces the songs and talks about the time and weather.</li>
+              <li>Open <b>Settings</b> to add your free Gemini key for the natural AI voice, name your station and pick your city.</li>
+            </ol>
+            <p class="hint">No key yet? It still works, with your computer's built-in voice.</p>
+          </div>
+          <ul class="queue" id="queueList"></ul>
+          <div class="panefoot" id="queueFoot" hidden>
+            <button class="link" id="btnClearQueue" type="button">Clear the queue</button>
+          </div>
+        </div>
+
+        <div class="tabpane" id="pane-ads" hidden>
+          <div class="adopts">
+            <label>Read one
+              <select id="adEvery">
+                <option value="0">never (off)</option>
+                <option value="1">after every song</option>
+                <option value="2">every 2 songs</option>
+                <option value="3">every 3 songs</option>
+                <option value="4">every 4 songs</option>
+                <option value="5">every 5 songs</option>
+                <option value="6">every 6 songs</option>
+                <option value="8">every 8 songs</option>
+                <option value="10">every 10 songs</option>
+              </select>
+            </label>
+            <label class="check"><input type="checkbox" id="adJingle"> Jingle before and after</label>
+          </div>
+          <ul class="ads" id="adList"></ul>
+          <button class="btn btn-dashed" id="btnAddAd" type="button">+ Add a commercial</button>
+          <p class="hint">The DJ reads each one word for word, in turn. A commercial's voice clip is saved after the first read, so repeats cost none of your free AI voice.</p>
+        </div>
+
+        <div class="tabpane" id="pane-log" hidden>
+          <div class="empty small" id="logEmpty">Everything the DJ says shows up here.</div>
+          <ul class="log" id="logList"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Reads the songs of a playlist without interrupting what is playing. -->
+  <div class="offscreen" aria-hidden="true"><div id="resolver"></div></div>
+
+  <!-- Settings -->
+  <dialog id="dlgSettings" class="dlg">
+    <form method="dialog" id="formSettings">
+      <header class="dlg-head"><h2>Settings</h2><button class="x" type="button" data-close aria-label="Close">×</button></header>
+      <div class="dlg-body">
+        <fieldset>
+          <legend>AI voice (free Gemini key)</legend>
+          <p class="hint" id="keyStatus"></p>
+          <div class="row">
+            <input type="password" id="geminiKey" placeholder="Paste your Gemini API key" autocomplete="off" spellcheck="false">
+            <button class="btn btn-accent" id="btnSaveKey" type="button">Save key</button>
+            <button class="btn" id="btnTestVoice" type="button">Test voice</button>
+          </div>
+          <p class="hint">Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. It is stored encrypted on this PC and only ever sent to Google.
+            <button class="link" id="btnForgetKey" type="button" hidden>Remove the saved key</button></p>
+        </fieldset>
+
+        <fieldset>
+          <legend>Your station</legend>
+          <div class="grid2">
+            <label>Station name <input type="text" name="stationName" maxlength="60"></label>
+            <label>DJ's name <input type="text" name="djName" maxlength="40"></label>
+            <label>Language the DJ speaks
+              <input type="text" name="language" list="langs" maxlength="40">
+              <datalist id="langs">
+                <option value="English"><option value="Thai"><option value="Spanish"><option value="French"><option value="German">
+                <option value="Japanese"><option value="Korean"><option value="Chinese"><option value="Vietnamese"><option value="Indonesian">
+                <option value="Portuguese"><option value="Hindi"><option value="Italian"><option value="Filipino">
+              </datalist>
+            </label>
+            <label>City for the weather
+              <span class="inline"><input type="text" name="city" maxlength="80" placeholder="e.g. Bangkok">
+                <select name="units" aria-label="Temperature unit"><option value="C">°C</option><option value="F">°F</option></select></span>
+            </label>
+          </div>
+          <label>DJ's personality
+            <textarea name="persona" rows="2" maxlength="400"></textarea>
+          </label>
+          <div class="presets" id="personaPresets">
+            <button class="pill" type="button" data-persona="Warm, upbeat and a little playful. Loves music and keeps it short.">Sunny morning host</button>
+            <button class="pill" type="button" data-persona="Smooth, calm late-night host. Speaks slowly, unhurried, a little poetic.">Late-night smooth</button>
+            <button class="pill" type="button" data-persona="High-energy party hype DJ. Short punchy lines, lots of excitement.">Party hype</button>
+            <button class="pill" type="button" data-persona="Knowledgeable music nerd. Shares one interesting true detail about the artist or song, modestly.">Music nerd</button>
+            <button class="pill" type="button" data-persona="Dry, witty and gently sarcastic, but always kind to the listeners.">Dry wit</button>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Voice</legend>
+          <div class="grid2">
+            <label>DJ's voice <select name="voice" id="selVoice"></select></label>
+            <label>Voice for commercials <select name="adVoice" id="selAdVoice"></select></label>
+          </div>
+          <label>How the DJ sounds <input type="text" name="delivery" maxlength="160" placeholder="upbeat radio DJ, warm and friendly"></label>
+        </fieldset>
+
+        <fieldset>
+          <legend>When the DJ talks</legend>
+          <div class="grid2">
+            <label>Talk
+              <select name="talkEvery">
+                <option value="0">never (music only)</option>
+                <option value="1">after every song</option>
+                <option value="2">every 2 songs</option>
+                <option value="3">every 3 songs</option>
+                <option value="4">every 4 songs</option>
+                <option value="5">every 5 songs</option>
+                <option value="8">every 8 songs</option>
+              </select>
+            </label>
+            <label>For about
+              <select name="talkSeconds">
+                <option value="10">10 seconds</option>
+                <option value="15">15 seconds</option>
+                <option value="20">20 seconds</option>
+                <option value="30">30 seconds</option>
+                <option value="45">45 seconds</option>
+              </select>
+            </label>
+          </div>
+          <div class="checks">
+            <label class="check"><input type="checkbox" name="talkOverIntro"> Talk over the start of the next song (like radio)</label>
+            <label class="check"><input type="checkbox" name="topicSongs"> Talk about the songs and artists</label>
+            <label class="check"><input type="checkbox" name="topicWeather"> Mention the weather now and then</label>
+            <label class="check"><input type="checkbox" name="topicTime"> Give the time now and then</label>
+          </div>
+          <label>Music level while the DJ talks <input type="range" name="duckVolume" min="0" max="60"></label>
+        </fieldset>
+
+        <details>
+          <summary>Advanced</summary>
+          <label>Voice models, in the order to use them <input type="text" name="ttsModels" spellcheck="false"></label>
+          <label>Writing models, in the order to use them <input type="text" name="textModels" spellcheck="false"></label>
+          <p class="hint">When one model's free allowance runs out for the day, the next is used. After the last, the DJ switches to your computer's built-in voice.</p>
+          <label>YouTube Data API key (optional)
+            <span class="row">
+              <input type="password" id="youtubeKey" placeholder="Paste a YouTube Data API key" autocomplete="off" spellcheck="false">
+              <button class="btn" id="btnSaveYoutubeKey" type="button">Save key</button>
+            </span>
+          </label>
+          <p class="hint" id="youtubeKeyStatus"></p>
+          <p class="hint">Only for playlists that do not share their song list with other apps (many big chart playlists): without a key you get their first 15 songs. Make a free key in Google Cloud Console with “YouTube Data API v3” switched on.</p>
+        </details>
+      </div>
+      <footer class="dlg-foot">
+        <button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn btn-accent" id="btnSaveSettings" value="save">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Free voice budget -->
+  <dialog id="dlgBudget" class="dlg dlg-small">
+    <form method="dialog">
+      <header class="dlg-head"><h2>Today's free AI voice</h2><button class="x" type="button" data-close aria-label="Close">×</button></header>
+      <div class="dlg-body">
+        <p id="budgetLead"></p>
+        <ul class="budget" id="budgetList"></ul>
+        <p class="hint" id="budgetReset"></p>
+        <p class="hint">Google sets the free limits per model and does not publish them; this app counts what it uses and remembers where each model stopped. To stretch the day: talk every 2 or 3 songs, keep breaks short, and rely on commercials (their clips are saved and reused).</p>
+      </div>
+      <footer class="dlg-foot"><button class="btn btn-accent" value="cancel">OK</button></footer>
+    </form>
+  </dialog>
+
+  <!-- Go Live -->
+  <dialog id="dlgLive" class="dlg">
+    <form method="dialog">
+      <header class="dlg-head"><h2>Go Live</h2><button class="x" type="button" data-close aria-label="Close">×</button></header>
+      <div class="dlg-body">
+        <div class="livestate" id="liveState" hidden>
+          <span class="onair is-on">LIVE</span>
+          <span id="liveClock">0:00</span>
+          <span class="muted" id="liveInfo"></span>
+        </div>
+        <p class="warn" id="liveError" hidden></p>
+
+        <ol class="steps" id="liveSetup">
+          <li>
+            <b>Streaming engine (ffmpeg)</b>
+            <div id="ffState" class="hint"></div>
+            <div id="ffHelp" hidden>
+              <p class="hint">Install it once: open a terminal (PowerShell), run the line below, then press “Check again”.</p>
+              <code class="cmd">winget install Gyan.FFmpeg</code>
+              <button class="btn" id="btnRecheck" type="button">Check again</button>
+            </div>
+          </li>
+          <li>
+            <b>Where to send the show</b>
+            <div class="seg" id="liveTarget">
+              <label><input type="radio" name="liveTarget" value="youtube" checked> YouTube Live</label>
+              <label><input type="radio" name="liveTarget" value="file"> Record to a file (try this first)</label>
+            </div>
+            <div id="ytFields">
+              <p class="hint" id="streamKeyStatus"></p>
+              <div class="row">
+                <input type="password" id="streamKey" placeholder="Paste your YouTube stream key" autocomplete="off" spellcheck="false">
+                <button class="btn" id="btnSaveStreamKey" type="button">Save key</button>
+              </div>
+              <p class="hint">Find it in <a href="https://www.youtube.com/live_dashboard" target="_blank" rel="noopener">YouTube Studio → Go live → Stream</a>. Leave that page open: your show appears there a few seconds after you start.</p>
+              <label class="small">Server address <input type="text" id="rtmpUrl" spellcheck="false"></label>
+            </div>
+            <label class="small">Picture quality
+              <select id="liveQuality"><option value="720p">720p (recommended)</option><option value="1080p">1080p (needs a fast PC and upload)</option></select>
+            </label>
+          </li>
+          <li>
+            <b>Start</b>
+            <p class="hint">Your browser will ask what to share. Choose <b>this tab</b> and keep <b>“Also share tab audio”</b> switched on. Viewers see only the stage (the video, the station panel and the now-playing bar), not your controls. The picture is as sharp as the stage is large on your screen, so make the browser window big first.</p>
+          </li>
+        </ol>
+        <p class="note"><b>Music rights:</b> YouTube checks live streams for copyrighted music and may mute, block or strike a stream that plays songs you do not have the rights to broadcast. Go live with your own music or music licensed for streaming.</p>
+        <p class="hint" id="liveVoiceNote" hidden>Heads-up: the computer's built-in voice is not picked up by the stream. Viewers hear the DJ only when the AI voice is speaking.</p>
+      </div>
+      <footer class="dlg-foot">
+        <button class="btn" type="button" data-close>Close</button>
+        <button class="btn btn-live" id="btnLiveStart" type="button"><span class="dot"></span><span id="btnLiveStartLabel">Start</span></button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
