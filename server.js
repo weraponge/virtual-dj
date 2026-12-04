@@ -50,6 +50,7 @@ const DEFAULT_SETTINGS = {
   persona: 'Warm, upbeat and a little playful. Loves music and keeps it short.',
   language: 'English',
   city: '',
+  timeZone: '',
   units: 'C',
   voice: 'Puck',
   adVoice: '',
@@ -108,6 +109,7 @@ function cleanSettings(input, base) {
   };
   str('stationName', 60); str('djName', 40); str('persona', 400); str('language', 40); str('city', 80);
   str('delivery', 160); str('rtmpUrl', 200); str('ffmpegPath', 300);
+  if (['', 'Asia/Bangkok', 'America/Chicago'].includes(input.timeZone)) s.timeZone = input.timeZone;
   if (input.units === 'C' || input.units === 'F') s.units = input.units;
   if (VOICE_NAMES.has(input.voice)) s.voice = input.voice;
   if (input.adVoice === '' || VOICE_NAMES.has(input.adVoice)) s.adVoice = input.adVoice;
@@ -899,13 +901,13 @@ let live = null;
 function liveStatus() {
   if (!live) return { active: false };
   return {
-    active: live.active, target: live.target, seconds: Math.round(((live.endedAt || Date.now()) - live.startedAt) / 1000),
+    id: live.id, active: live.active, target: live.target, seconds: Math.round(((live.endedAt || Date.now()) - live.startedAt) / 1000),
     megabytes: Math.round(live.bytes / 1e5) / 10, progress: live.progress, log: live.log.slice(-6),
     file: live.file ? path.relative(ROOT, live.file) : '', exitCode: live.exitCode, error: live.error || '',
   };
 }
 function liveStart(body) {
-  if (live && live.active) throw httpError(409, 'Already on air');
+  if (live && live.active) throw httpError(409, 'Virtual DJ already has a stream or recording session open.');
   const target = body && body.target === 'file' ? 'file' : 'youtube';
   const ff = findFfmpeg(true);
   if (!ff.found) throw httpError(400, 'ffmpeg is not installed yet');
@@ -929,7 +931,20 @@ function liveStart(body) {
     args.push('-f', 'flv', `${state.settings.rtmpUrl}/${secrets.streamKey}`);
   }
   const proc = spawn(ff.path, [...FF_PREFIX, ...args], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
-  const me = live = { active: true, target, proc, startedAt: Date.now(), endedAt: 0, bytes: 0, log: [], progress: '', file, exitCode: null, error: '' };
+  const me = live = { id: crypto.randomUUID(), active: true, target, proc, startedAt: Date.now(), endedAt: 0, bytes: 0, log: [], progress: '', file, exitCode: null, error: '' };
+  let idleTimer;
+  const watchCapture = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (live !== me || !me.active || me.stopping) return;
+      me.error = 'No audio or video arrived from the browser for 30 seconds.';
+      void liveStop(me.id);
+    }, 30000);
+    idleTimer.unref();
+  };
+  me.watchCapture = watchCapture;
+  watchCapture();
+  proc.once('close', () => clearTimeout(idleTimer));
   const key = secrets.streamKey;
   proc.stderr.setEncoding('utf8');
   // ffmpeg's output arrives in arbitrary pieces: keep the unfinished end of a line until the rest comes, so a
@@ -981,15 +996,19 @@ function procClosed(proc, ms) {
     proc.on('close', done);
   });
 }
-async function liveChunk(buf) {
+async function liveChunk(buf, id) {
+  if (id && id !== live?.id) throw httpError(409, 'This capture session has ended.');
   if (!live || !live.active) throw httpError(409, (live && live.error) || 'Not on air');
   const me = live;
+  if (me.stopping) throw httpError(409, 'This capture session is stopping.');
+  if (buf.length) me.watchCapture();
   me.bytes += buf.length;
   if (!me.proc.stdin.write(buf)) await stdinReady(me.proc);
   if (!me.active && me.error) throw httpError(409, me.error);
   return { ok: true };
 }
-async function liveStop() {
+async function liveStop(id) {
+  if (id && id !== live?.id) throw httpError(409, 'This capture session has ended.');
   if (!live || !live.active) return liveStatus();
   const me = live;
   me.stopping = true;
@@ -1091,9 +1110,9 @@ async function handleApi(req, res, url) {
     case 'POST /api/live/start':
       return send(res, 200, liveStart(await readJsonBody(req)));
     case 'POST /api/live/chunk':
-      return send(res, 200, await liveChunk(await readBody(req, 64 * 1024 * 1024)));
+      return send(res, 200, await liveChunk(await readBody(req, 64 * 1024 * 1024), req.headers['x-vdj-live']));
     case 'POST /api/live/stop':
-      return send(res, 200, await liveStop());
+      return send(res, 200, await liveStop((await readJsonBody(req))?.id));
     default:
       throw httpError(404, 'Not found');
   }

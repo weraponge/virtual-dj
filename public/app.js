@@ -27,12 +27,13 @@
     let t;
     return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
   }
-  async function api(path, body) {
+  async function api(path, body, timeoutMs) {
     const init = body === undefined ? {} : {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-VDJ': '1' }, body: JSON.stringify(body),
     };
+    if (timeoutMs) init.signal = AbortSignal.timeout(timeoutMs);
     let r;
-    try { r = await fetch(path, init); } catch { throw new Error('The Virtual DJ window (server) is not running. Start it again.'); }
+    try { r = await fetch(path, init); } catch (e) { if (e.name === 'TimeoutError') throw new Error('The request took too long. Try again.'); throw new Error('The Virtual DJ window (server) is not running. Start it again.'); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(j.error || `Request failed (${r.status})`), { status: r.status, reason: j.reason });
     return j;
@@ -281,8 +282,9 @@
     const d = new Date(), lang = showLang();
     // the stage's clock and date follow the show's language; in English they keep this browser's own style
     const loc = lang === 'th' || lang === 'ja' ? SHOW[lang].locale : /^en/i.test(navigator.language || '') ? [] : 'en-US';
-    $('#sideClock').textContent = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
-    $('#sideDate').textContent = d.toLocaleDateString(loc, { weekday: 'long', day: 'numeric', month: 'long' });
+    const timeZone = S.settings.timeZone || undefined;
+    $('#sideClock').textContent = d.toLocaleTimeString(loc, { timeZone, hour: '2-digit', minute: '2-digit' });
+    $('#sideDate').textContent = d.toLocaleDateString(loc, { timeZone, weekday: 'long', day: 'numeric', month: 'long' });
   }
   function renderLang() {
     const cur = showLang();
@@ -451,15 +453,16 @@
   }
   // A second, hidden player reads which videos are in a playlist without touching what is on air.
   async function playlistIds(listId) {
-    await ytReady;
-    if (!P.resolver) {
-      P.resolver = await new Promise(resolve => {
+    if (!P.resolverReady) {
+      P.resolverReady = ytReady.then(() => new Promise(resolve => {
         const p = new YT.Player('resolver', {
           width: 320, height: 200, playerVars: { origin: location.origin },
           events: { onReady: () => resolve(p), onError: e => { P.resolverErr = e.data; } },
         });
-      });
+      }));
     }
+    P.resolver = await Promise.race([P.resolverReady, sleep(4500).then(() => null)]);
+    if (!P.resolver) throw new Error('The YouTube player did not start in time.');
     P.resolverErr = null;
     P.resolver.cuePlaylist({ listType: 'playlist', list: listId, index: 0 });
     const t0 = Date.now();
@@ -500,6 +503,8 @@
     const setHint = (msg, error) => { hint.textContent = msg; hint.classList.toggle('is-error', !!error); };
     const parsed = parseInput(text);
     if (!parsed.listId && !parsed.videoIds.length) return setHint('That does not look like a YouTube link. Paste a playlist or video link.', true);
+    if (btn.disabled) return;
+    btn.disabled = true;
     btn.classList.add('is-busy');
     setHint(parsed.listId ? 'Reading the playlist…' : 'Looking up the song…');
     try {
@@ -510,14 +515,14 @@
         // Three official ways to read a playlist, best first: the Data API (if a key allows it),
         // the embedded player (up to 200 songs), then the public feed (first 15 songs).
         let got = null;
-        try { got = (await api('/api/playlist', { list, via: 'api' })).items; } catch (e) { if (e.reason === 'missing') throw e; }
+        try { got = (await api('/api/playlist', { list, via: 'api' }, 18000)).items; } catch { /* try the player and feed */ }
         if (got && got.length) useItems(got);
         else {
-          const feed = api('/api/playlist', { list, via: 'feed' }).then(r => r.items, () => null);
+          const feed = api('/api/playlist', { list, via: 'feed' }, 13000).then(r => r.items, () => null);
           const viaPlayer = await playlistIds(list).catch(() => null);
           const viaFeed = await feed;
           if (viaPlayer && viaPlayer.length >= (viaFeed ? viaFeed.length : 1)) ids = [...viaPlayer, ...parsed.videoIds];
-          else if (viaFeed) { useItems(viaFeed); partial = viaFeed.length >= 15; }
+          else if (viaFeed?.length) { useItems(viaFeed); partial = viaFeed.length >= 15; }
           else if (parsed.listVideo) {
             // A link to one song inside a private list or a YouTube "mix": take just that song.
             ids = [parsed.listVideo, ...parsed.videoIds];
@@ -530,37 +535,44 @@
       setHint(`Found ${ids.length} song${ids.length === 1 ? '' : 's'}. Fetching titles…`);
       let meta = {};
       const unknown = ids.filter(id => !known[id]);
-      if (unknown.length) { try { meta = (await api('/api/tracks/meta', { ids: unknown })).meta; } catch { /* titles fill in as songs play */ } }
+      if (unknown.length) { try { meta = (await api('/api/tracks/meta', { ids: unknown }, 5000)).meta || {}; } catch { /* titles fill in as songs play */ } }
       const fresh = ids.map(id => {
         const m = known[id] || meta[id] || {};
         return { id, title: m.title || '', author: m.author || '', bad: !!m.gone, warn: m.warn || '' };
       });
-      if (parsed.listId) {
-        // A playlist replaces the queue. The song on air keeps playing; the new list follows it.
-        const cur = currentTrack();
-        discardPrep();
-        S.tracks = fresh;
-        S.history = [];
-        S.index = cur ? fresh.findIndex(t => t.id === cur.id) : -1;
-        S.nextIndex = computeNext(S.index);
-      } else {
-        const have = new Set(S.tracks.map(t => t.id));
-        S.tracks.push(...fresh.filter(t => !have.has(t.id)));
-        if (S.nextIndex == null) S.nextIndex = computeNext(S.index);
-      }
-      const gone = fresh.filter(t => t.bad).length;
-      setHint(`${parsed.listId ? 'Loaded' : 'Added'} ${fresh.length - gone} song${fresh.length - gone === 1 ? '' : 's'}` +
-        (gone ? ` (${gone} unavailable, skipped)` : '') + (S.playing ? '.' : '. Press Play to start the show.') +
+      const added = appendTracks(fresh);
+
+      const gone = added.filter(t => t.bad).length;
+      const playable = added.length - gone;
+      const duplicates = fresh.length - added.length;
+      setHint(`Added ${playable} song${playable === 1 ? '' : 's'} to the queue` +
+        (gone ? ` (${gone} unavailable)` : '') +
+        (duplicates ? ` (${duplicates} already in the queue)` : '') +
+        (S.playing || !playable ? '.' : '. Press Play to start the show.') +
         (partial ? ' This playlist only shares its first 15 songs with other apps; to load all of it, add a YouTube Data API key under Settings → Advanced.' : ''));
       $('#loadInput').value = '';
-      saveQueue();
-      renderQueue();
-      renderStage();
-      showTab('queue');
-    } catch (e) { setHint(e.message, true); } finally { btn.classList.remove('is-busy'); }
+    } catch (e) { setHint(e.message, true); } finally { btn.disabled = false; btn.classList.remove('is-busy'); }
   }
 
   // ------------------------------------------------------------ the queue
+  function appendTracks(tracks) {
+    const have = new Set(S.tracks.map(t => t.id));
+    const added = [];
+    for (const track of tracks) {
+      if (have.has(track.id)) continue;
+      have.add(track.id);
+      added.push(track);
+    }
+    if (added.length) {
+      S.tracks.push(...added);
+      if (S.nextIndex == null) S.nextIndex = computeNext(S.index);
+      saveQueue();
+      renderQueue(false);
+      renderStage();
+    }
+    showTab('queue');
+    return added;
+  }
   function computeNext(i) {
     const n = S.tracks.length;
     if (!n) return null;
@@ -583,7 +595,7 @@
   function saveQueue() {
     try {
       localStorage.setItem('vdj.queue.v1', JSON.stringify({
-        tracks: S.tracks.map(({ id, title, author, bad }) => ({ id, title, author, bad })), index: S.index,
+        tracks: S.tracks.map(({ id, title, author, bad }) => ({ id, title, author, bad })), index: S.index >= 0 ? S.index : S.resumeIndex,
       }));
     } catch { /* storage full or blocked: not important */ }
   }
@@ -596,27 +608,108 @@
       }
     } catch { /* start empty */ }
   }
-  function renderQueue() {
+  let draggedTrack = null;
+
+  function renderQueue(scrollToCurrent = true) {
     const list = $('#queueList');
     list.replaceChildren();
     S.tracks.forEach((t, i) => {
       const cls = 'qitem' + (i === S.index ? ' is-current' : '') + (i === S.nextIndex ? ' is-next' : '') + (t.bad ? ' is-bad' : '');
       const sub = t.bad ? (t.warn || 'Cannot be played here') : i === S.index ? `Now playing · ${t.author}` : i === S.nextIndex ? `Up next · ${t.author}` : t.author;
-      list.append(h('li', { class: cls, title: t.title, onclick: () => { if (!t.bad) userPlay(i); } },
+      const actions = h('div', { class: 'qactions' });
+      for (const [direction, label, symbol] of [[-1, 'Move up', '↑'], [1, 'Move down', '↓']]) {
+        actions.append(h('button', {
+          class: 'qmove', type: 'button', title: label, 'aria-label': label + ': ' + (t.title || t.id),
+          disabled: !S.tracks[i + direction],
+          onclick: ev => {
+            ev.stopPropagation();
+            moveTrack(i, i + direction);
+            const buttons = $('#queueList').children[i + direction].querySelectorAll('.qmove:not(:disabled)');
+            buttons[direction === 1 ? buttons.length - 1 : 0]?.focus();
+          },
+        }, symbol));
+      }
+      const dropAfter = ev => {
+        const { top, height } = ev.currentTarget.getBoundingClientRect();
+        return ev.clientY >= top + height / 2;
+      };
+      list.append(h('li', {
+        class: cls, title: t.title, draggable: 'true',
+        onclick: ev => { if (!draggedTrack && !t.bad && !ev.target.closest('.qgrip')) userPlay(i); },
+        ondragstart: ev => {
+          draggedTrack = t;
+          ev.dataTransfer.effectAllowed = 'move';
+          ev.dataTransfer.setData('text/plain', t.id);
+        },
+        ondragend: () => {
+          draggedTrack = null;
+          list.querySelector('.drop-before, .drop-after')?.classList.remove('drop-before', 'drop-after');
+        },
+        ondragover: ev => {
+          if (!draggedTrack) return;
+          ev.preventDefault();
+          ev.dataTransfer.dropEffect = 'move';
+          const after = dropAfter(ev);
+          ev.currentTarget.classList.toggle('drop-before', !after);
+          ev.currentTarget.classList.toggle('drop-after', after);
+        },
+        ondragleave: ev => {
+          if (!ev.currentTarget.contains(ev.relatedTarget)) ev.currentTarget.classList.remove('drop-before', 'drop-after');
+        },
+        ondrop: ev => {
+          if (!draggedTrack) return;
+          ev.preventDefault();
+          const from = S.tracks.indexOf(draggedTrack);
+          const boundary = i + Number(dropAfter(ev));
+          draggedTrack = null;
+          ev.currentTarget.classList.remove('drop-before', 'drop-after');
+          moveTrack(from, boundary - Number(from < boundary));
+        },
+      },
+        h('span', { class: 'qgrip', title: 'Drag to reorder', 'aria-hidden': 'true' }, '⠿'),
         h('span', { class: 'qnum', text: i === S.index ? '♪' : String(i + 1) }),
-        h('img', { class: 'qthumb', src: `https://i.ytimg.com/vi/${t.id}/mqdefault.jpg`, alt: '', loading: 'lazy' }),
+        h('img', { class: 'qthumb', src: `https://i.ytimg.com/vi/${t.id}/mqdefault.jpg`, alt: '', loading: 'lazy', draggable: 'false' }),
         h('div', { class: 'qtext' }, h('div', { class: 'qtitle', text: t.title || 'Video ' + t.id }), h('div', { class: 'qsub', text: sub })),
-        h('button', { class: 'qdel', type: 'button', title: 'Remove from the queue', 'aria-label': 'Remove from the queue', onclick: ev => { ev.stopPropagation(); removeTrack(i); } }, '×')));
+        actions));
+      actions.append(h('button', { class: 'qdel', type: 'button', title: 'Remove from the queue', 'aria-label': 'Remove from the queue', onclick: ev => { ev.stopPropagation(); removeTrack(i); } }, '×'));
     });
     $('#queueEmpty').hidden = S.tracks.length > 0;
     $('#queueFoot').hidden = S.tracks.length === 0;
     $('#countQueue').textContent = S.tracks.length ? `(${S.tracks.length})` : '';
     const cur = $('.qitem.is-current', list);
-    if (cur && !$('#pane-queue').hidden) cur.scrollIntoView({ block: 'nearest' });
+    if (scrollToCurrent && cur && !$('#pane-queue').hidden) cur.scrollIntoView({ block: 'nearest' });
   }
+  function moveTrack(i, j) {
+    if (i === j || !S.tracks[i] || !S.tracks[j]) return;
+    const movedIndex = index => {
+      if (!Number.isInteger(index) || index < 0) return index;
+      if (index === i) return j;
+      if (i < index && index <= j) return index - 1;
+      if (j <= index && index < i) return index + 1;
+      return index;
+    };
+    const previousNext = movedIndex(S.nextIndex);
+    const [track] = S.tracks.splice(i, 1);
+    S.tracks.splice(j, 0, track);
+    S.index = movedIndex(S.index);
+    S.resumeIndex = movedIndex(S.resumeIndex);
+    S.history = S.history.map(movedIndex);
+    S.nextIndex = S.settings.shuffle ? previousNext : S.resumeIndex >= 0 && !S.started
+      ? S.resumeIndex : computeNext(S.index);
+    if (S.prep) {
+      if (movedIndex(S.prep.nextIndex) === S.nextIndex) S.prep.nextIndex = S.nextIndex;
+      else discardPrep();
+    }
+    saveQueue();
+    renderQueue(false);
+    renderStage();
+  }
+
   function removeTrack(i) {
     const wasNext = i === S.nextIndex;
     S.tracks.splice(i, 1);
+    if (i === S.resumeIndex) S.resumeIndex = -1;
+    else if (i < S.resumeIndex) S.resumeIndex--;
     S.history = [];
     if (i < S.index) S.index--;
     else if (i === S.index) S.index = -1; // the song on air plays out, then the queue carries on from here
@@ -634,6 +727,8 @@
     const t = S.tracks[i];
     if (!t) return;
     const p = await mainPlayer();
+    i = S.tracks.indexOf(t);
+    if (i < 0) return;
     if (!opts.keepTransition) { S.transId++; stopVoice(); }
     if (S.index >= 0 && S.index !== i) S.history.push(S.index);
     S.index = i;
@@ -733,13 +828,16 @@
   }
 
   // ------------------------------------------------------------ the DJ
-  function clockInfo() {
-    const d = new Date(), hr = d.getHours();
+  function clockInfo(d = new Date()) {
+    const timeZone = S.settings.timeZone || undefined;
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', hour: 'numeric', minute: 'numeric' }).formatToParts(d);
+    const hr = Number(parts.find(p => p.type === 'hour').value);
+    const minute = Number(parts.find(p => p.type === 'minute').value);
     return {
-      time: d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
-      date: d.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+      time: d.toLocaleTimeString('en-US', { timeZone, hour: 'numeric', minute: '2-digit' }),
+      date: d.toLocaleDateString('en-US', { timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
       part: hr < 5 ? 'late night' : hr < 12 ? 'morning' : hr < 17 ? 'afternoon' : hr < 21 ? 'evening' : 'night',
-      hour: hr, minute: d.getMinutes(), // for the ready-made Thai and Japanese lines, which say the time their own way
+      hour: hr, minute, // for the ready-made Thai and Japanese lines, which say the time their own way
     };
   }
   const brief = t => (t ? { title: t.title, author: t.author } : null);
@@ -866,6 +964,7 @@
     stopVoice();
     const prep = S.prep && S.prep.token === S.loadToken ? S.prep : null;
     const next = S.nextIndex;
+    const nextTrack = S.tracks[next];
     if (natural) { S.songsSinceTalk++; S.songsSinceAd++; }
     if (next == null) {
       if (natural && prep && prep.brkPromise) {
@@ -889,18 +988,18 @@
     if (item) {
       S.songsSinceTalk = 0;
       if (S.settings.talkOverIntro) {
-        await playTrack(next, { ducked: true, keepTransition: true });
+        await playTrack(S.tracks.indexOf(nextTrack), { ducked: true, keepTransition: true });
         const duck = S.duckToken;
         await speak(item);
         if (duck === S.duckToken) { S.ducked = false; await fadeMusic(S.settings.musicVolume, 1100); }
       } else {
         await speak(item);
         if (tid !== S.transId) return;
-        await playTrack(next, { keepTransition: true });
+        await playTrack(S.tracks.indexOf(nextTrack), { keepTransition: true });
       }
       return;
     }
-    await playTrack(next, { keepTransition: true });
+    await playTrack(S.tracks.indexOf(nextTrack), { keepTransition: true });
     if (matches && natural && !prep.brk) {
       // The break was not ready in time: let the song start, and talk over its first seconds when it arrives.
       prep.brkPromise.then(late => {
@@ -1002,7 +1101,7 @@
   // ------------------------------------------------------------ settings dialog
   function openSettings() {
     const f = $('#formSettings'), s = S.settings;
-    for (const k of ['stationName', 'djName', 'language', 'city', 'units', 'persona', 'delivery', 'duckVolume']) f.elements[k].value = s[k];
+    for (const k of ['stationName', 'djName', 'language', 'city', 'timeZone', 'units', 'persona', 'delivery', 'duckVolume']) f.elements[k].value = s[k];
     for (const k of ['talkEvery', 'talkSeconds']) {
       const sel = f.elements[k];
       if (![...sel.options].some(o => o.value === String(s[k]))) sel.append(h('option', { value: s[k], text: k === 'talkEvery' ? `every ${s[k]} songs` : `${s[k]} seconds` }));
@@ -1046,7 +1145,7 @@
     const f = $('#formSettings');
     return {
       stationName: f.elements.stationName.value, djName: f.elements.djName.value, language: f.elements.language.value,
-      city: f.elements.city.value, units: f.elements.units.value, persona: f.elements.persona.value, delivery: f.elements.delivery.value,
+      city: f.elements.city.value, timeZone: f.elements.timeZone.value, units: f.elements.units.value, persona: f.elements.persona.value, delivery: f.elements.delivery.value,
       voice: f.elements.voice.value, adVoice: f.elements.adVoice.value,
       talkEvery: Number(f.elements.talkEvery.value), talkSeconds: Number(f.elements.talkSeconds.value),
       talkOverIntro: f.elements.talkOverIntro.checked, duckVolume: Number(f.elements.duckVolume.value),
@@ -1082,20 +1181,39 @@
     $('#liveQuality').value = S.settings.liveQuality;
     const target = $('input[name=liveTarget]:checked').value;
     $('#ytFields').hidden = target !== 'youtube';
-    $('#liveSetup').hidden = L.active;
+    const existing = !L.active && S.server.live?.active;
+    $('#existingLive').hidden = !existing;
+    $('#btnLiveStart').disabled = !!existing;
+    $('#liveSetup').hidden = L.active || existing;
     $('#liveState').hidden = !L.active;
     $('#liveVoiceNote').hidden = !!(S.server.usage.hasKey && S.server.usage.voiceReady);
     $('#btnLiveStartLabel').textContent = L.active ? (L.target === 'file' ? 'Stop recording' : 'Stop streaming') : target === 'file' ? 'Start recording' : 'Go live';
     $('#btnLiveStart').classList.toggle('is-on', L.active);
   }
+  function applyLiveOverlays() {
+    document.body.classList.toggle('hide-live-side', L.active && !$('#liveShowSide').checked);
+    document.body.classList.toggle('hide-live-bottom', L.active && !$('#liveShowBottom').checked);
+  }
+  function bindLiveOverlays() {
+    for (const id of ['liveShowSide', 'liveShowBottom']) {
+      const input = $('#' + id);
+      const key = 'vdj.' + id;
+      try { input.checked = localStorage.getItem(key) !== 'off'; } catch { /* use the default */ }
+      input.addEventListener('change', () => {
+        try { localStorage.setItem(key, input.checked ? 'on' : 'off'); } catch { /* use the current choice */ }
+        applyLiveOverlays();
+      });
+    }
+  }
   function renderLiveButton() {
     $('#btnLive').classList.toggle('is-on', L.active);
     document.body.classList.toggle('is-live', !!L.active); // pins the stage in view (styles.css) so scrolling cannot cut the picture
+    applyLiveOverlays();
     $('#btnLiveLabel').textContent = L.active ? `${L.target === 'file' ? 'REC' : 'LIVE'} ${fmtTime((Date.now() - L.startedAt) / 1000)}` : 'Go Live';
     renderOnAir();
   }
-  async function sendChunk(blob) {
-    const r = await fetch('/api/live/chunk', { method: 'POST', headers: { 'X-VDJ': '1', 'Content-Type': 'application/octet-stream' }, body: blob });
+  async function sendChunk(blob, id) {
+    const r = await fetch('/api/live/chunk', { method: 'POST', headers: { 'X-VDJ': '1', 'Content-Type': 'application/octet-stream', 'X-VDJ-Live': id }, body: blob });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The stream stopped');
   }
   async function liveStart() {
@@ -1142,25 +1260,28 @@
     // for YouTube, instead of twice. The app is on this PC, so the extra size costs nothing.
     const mime = ['video/x-matroska;codecs=avc1,pcm', 'video/webm;codecs=h264,pcm', 'video/webm;codecs=vp8,pcm',
       'video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
-    try { await api('/api/live/start', { target }); } catch (e) { stopTracks(); throw e; }
-    const rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 6000000, audioBitsPerSecond: 256000 });
-    Object.assign(L, { stream, rec, chain: Promise.resolve(), active: true, failed: false, startedAt: Date.now(), target });
+    let rec, session;
+    try {
+      rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 6000000, audioBitsPerSecond: 256000 });
+      session = await api('/api/live/start', { target });
+    } catch (e) { stopTracks(); throw e; }
+    Object.assign(L, { id: session.id, stream, rec, chain: Promise.resolve(), active: true, failed: false, startedAt: Date.now(), target });
     rec.ondataavailable = ev => {
       if (!ev.data || !ev.data.size || L.failed || !L.active) return;
-      L.chain = L.chain.then(() => sendChunk(ev.data)).catch(err => liveStop(err.message));
+      L.chain = L.chain.then(() => sendChunk(ev.data, session.id)).catch(err => { void liveStop(err.message); });
     };
     video.addEventListener('ended', () => liveStop()); // the browser's own “Stop sharing” button
-    rec.start(500);
+    renderLiveButton();
+    try { rec.start(500); } catch (e) { await liveStop(e.message); throw e; }
     L.poll = setInterval(async () => {
       renderLiveButton();
       try {
         const st = await api('/api/live/status');
         $('#liveClock').textContent = fmtTime(st.seconds);
         $('#liveInfo').textContent = st.progress ? st.progress.replace(/^.*?(bitrate=\s*\S+).*?(speed=\s*\S+).*$/, '$1 · $2') : `${st.megabytes} MB sent`;
-        if (!st.active && L.active) liveStop(st.error || 'The stream ended.');
+        if ((!st.active || st.id !== L.id) && L.active) liveStop(st.error || 'The stream ended.');
       } catch { /* server hiccup: keep going */ }
     }, 1000);
-    renderLiveButton();
     // The stage is sent at the size it has on screen, so say so when that is small.
     await sleep(60);
     const box = $('#stage').getBoundingClientRect();
@@ -1174,6 +1295,7 @@
   }
   async function liveStop(error) {
     if (!L.active) return;
+    const id = L.id;
     L.active = false;
     L.failed = !!error;
     clearInterval(L.poll);
@@ -1182,7 +1304,7 @@
     await sleep(300);
     await L.chain.catch(() => {});
     let st = {};
-    try { st = await api('/api/live/stop', {}); } catch { /* server gone */ }
+    try { S.server.live = st = await api('/api/live/stop', { id }); } catch { /* server gone */ }
     renderLiveButton();
     if (error) {
       const msg = `The ${L.target === 'file' ? 'recording' : 'stream'} stopped: ${error}`;
@@ -1272,10 +1394,11 @@
     $('#dlgSettings').addEventListener('close', async () => {
       if ($('#dlgSettings').returnValue !== 'save') return;
       const cityBefore = S.settings.city + S.settings.units, langBefore = S.settings.language;
+      const timeZoneBefore = S.settings.timeZone;
       await saveSettings(readSettingsForm());
       adAudio.clear();
       renderStation();
-      if (langBefore !== S.settings.language) discardPrep(); // a break written in the old language is not aired
+      if (langBefore !== S.settings.language || timeZoneBefore !== S.settings.timeZone) discardPrep();
       if (cityBefore !== S.settings.city + S.settings.units || langBefore !== S.settings.language) { toldOnce.clear(); refreshWeather(); }
     });
 
@@ -1287,6 +1410,7 @@
     for (const b of $$('dialog [data-close]')) b.addEventListener('click', () => b.closest('dialog').close('cancel'));
     $('#geminiKey').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); $('#btnSaveKey').click(); } });
     $('#streamKey').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); $('#btnSaveStreamKey').click(); } });
+    bindLiveOverlays();
     $('#liveTarget').addEventListener('change', renderLiveDialog);
     $('#btnRecheck').addEventListener('click', async () => {
       try { S.server = await api('/api/state?recheck=1'); } catch (e) { toast(e.message, { error: true }); }
@@ -1298,14 +1422,26 @@
       if (!v) return $('#streamKey').focus();
       try { S.server = await api('/api/secrets', { streamKey: v }); $('#streamKey').value = ''; renderLiveDialog(); toast('Stream key saved.'); } catch (e) { toast(e.message, { error: true }); }
     });
-    $('#btnLiveStart').addEventListener('click', async () => {
-      if (L.active) { await liveStop(); return; }
+    $('#btnEndExistingLive').addEventListener('click', async ev => {
+      const button = ev.currentTarget;
+      button.disabled = true;
+      try {
+        S.server.live = await api('/api/live/stop', { id: S.server.live.id });
+        $('#liveError').hidden = true;
+      } catch (e) { toast(e.message, { error: true }); }
+      finally { button.disabled = false; renderLiveDialog(); }
+    });
+    $('#btnLiveStart').addEventListener('click', async ev => {
+      const button = ev.currentTarget;
+      button.disabled = true;
+      if (L.active) { await liveStop(); renderLiveDialog(); return; }
       try { await liveStart(); } catch (e) {
+        try { S.server.live = await api('/api/live/status'); } catch { /* show the original error */ }
         $('#liveError').textContent = e.message;
         $('#liveError').hidden = false;
         renderLiveDialog();
         openDialog('#dlgLive');
-      }
+      } finally { renderLiveDialog(); }
     });
 
     document.addEventListener('keydown', ev => {
@@ -1317,9 +1453,17 @@
   }
 
   async function init() {
-    bind();
-    renderClock();
-    try { S.server = await api('/api/state'); } catch (e) { toast(e.message, { error: true, ms: 60000 }); return; }
+    const load = $('#btnLoad'), hint = $('#loadHint');
+    load.disabled = true;
+    try {
+      S.server = await api('/api/state', undefined, 10000);
+      if (!S.server?.settings) throw new Error('Could not load Virtual DJ settings. Restart the app and reload this page.');
+    } catch (e) {
+      hint.textContent = e.message;
+      hint.classList.add('is-error');
+      toast(e.message, { error: true, ms: 60000 });
+      return;
+    }
     S.settings = S.server.settings;
     S.commercials = S.server.commercials;
     S.curVol = S.settings.musicVolume;
@@ -1331,6 +1475,8 @@
     renderQueue();
     renderAds();
     renderMentions();
+    bind();
+    load.disabled = false;
     loadYouTubeApi();
     mainPlayer();
     setInterval(tick, 500);

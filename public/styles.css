@@ -99,6 +99,10 @@ body.is-live .stage { position: sticky; top: 76px; z-index: 4; border-radius: 0;
    to it (YouTube would lay its title and buttons over the picture). The app's own Play, Next and seek bar still work. */
 body.is-live .stage, body.is-live .stage * { cursor: none !important; }
 body.is-live .stage-player iframe { pointer-events: none; }
+body.is-live.hide-live-side .stage { grid-template-columns: minmax(0, 1fr); }
+body.is-live.hide-live-bottom .stage { grid-template-rows: minmax(0, 1fr); }
+body.is-live.hide-live-side .stage-side,
+body.is-live.hide-live-bottom .stage-bar { display: none; }
 .stage-player { position: relative; background: #000; }
 .stage-player iframe, .stage-player #player { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .stage-idle { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 4cqw; text-align: center; padding: 6%; background: radial-gradient(circle at 50% 40%, #20243a, #090a10 70%); color: var(--muted); font-size: clamp(12px, 1.9cqw, 20px); }
@@ -188,16 +192,24 @@ textarea:focus, input[type=text]:focus, input[type=password]:focus, select:focus
 .panefoot { padding-top: 10px; text-align: right; font-size: 12.5px; }
 
 .queue, .ads, .log, .budget { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.qitem { display: grid; grid-template-columns: 22px 64px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 10px; cursor: pointer; border: 1px solid transparent; }
+.qitem { display: grid; grid-template-columns: 18px 22px 64px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 10px; cursor: pointer; border: 1px solid transparent; }
+.qgrip { display: grid; place-items: center; align-self: stretch; color: var(--muted); cursor: grab; user-select: none; font-size: 18px; }
+.qgrip:active { cursor: grabbing; }
+.qitem.drop-before { box-shadow: inset 0 2px var(--accent); }
+.qitem.drop-after { box-shadow: inset 0 -2px var(--accent); }
 .qitem:hover { background: var(--panel-2); }
 .qitem.is-current { background: rgba(255, 179, 71, .1); border-color: rgba(255, 179, 71, .45); }
 .qitem.is-next .qnum { color: var(--accent); }
 .qitem.is-bad { opacity: .45; }
 .qnum { color: var(--muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
 .qthumb { width: 64px; height: 36px; border-radius: 6px; object-fit: cover; background: var(--panel-3); display: block; }
-.qtext { min-width: 0; }
+.qtext { min-width: 0; user-select: none; }
 .qtitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 13px; }
 .qsub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qactions { display: flex; gap: 2px; align-items: center; }
+.qmove { min-width: 26px; min-height: 28px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.qmove:disabled { opacity: .35; cursor: default; }
+.qmove:not(:disabled):hover, .qmove:focus-visible { color: var(--text); background: var(--panel-3); }
 .qdel { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 18px; line-height: 1; padding: 4px 6px; border-radius: 6px; visibility: hidden; }
 .qitem:hover .qdel, .qdel:focus-visible { visibility: visible; }
 .qdel:hover { color: var(--text); background: var(--panel-3); }

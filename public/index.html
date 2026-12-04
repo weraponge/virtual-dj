@@ -127,7 +127,7 @@
           <input type="text" id="loadInput" placeholder="https://www.youtube.com/playlist?list=…" autocomplete="off" spellcheck="false">
           <button class="btn btn-accent" id="btnLoad" type="submit">Load</button>
         </div>
-        <p class="hint" id="loadHint">A playlist link replaces the queue. A single song link is added to the end.</p>
+        <p class="hint" id="loadHint">Songs from a link are added to the end of the queue.</p>
       </form>
 
       <div class="card panel">
@@ -221,6 +221,13 @@
                 <select name="units" aria-label="Temperature unit"><option value="C">°C</option><option value="F">°F</option></select></span>
             </label>
           </div>
+          <label>Time zone
+            <select name="timeZone">
+              <option value="">Device time</option>
+              <option value="Asia/Bangkok">Thailand (Bangkok)</option>
+              <option value="America/Chicago">US Central (Chicago)</option>
+            </select>
+          </label>
           <label>DJ's personality
             <textarea name="persona" rows="2" maxlength="400"></textarea>
           </label>
@@ -323,6 +330,10 @@
         </div>
         <p class="warn" id="liveError" hidden></p>
 
+        <div id="existingLive" hidden>
+          <p class="hint">Virtual DJ has a stream or recording open from another tab or an earlier attempt.</p>
+          <button class="btn" id="btnEndExistingLive" type="button">End existing session</button>
+        </div>
         <ol class="steps" id="liveSetup">
           <li>
             <b>Streaming engine (ffmpeg)</b>
@@ -354,9 +365,14 @@
           </li>
           <li>
             <b>Start</b>
-            <p class="hint">Your browser will ask what to share. Choose <b>this tab</b> and keep <b>“Also share tab audio”</b> switched on. Viewers see only the stage (the video, the station panel and the now-playing bar), not your controls. The picture is as sharp as the stage is large on your screen, so make the browser window big first.</p>
+            <p class="hint">Your browser will ask what to share. Choose <b>this tab</b> and keep <b>“Also share tab audio”</b> switched on. The stream uses the stage layout you choose. The picture is as sharp as the stage is large on your screen, so make the browser window big first.</p>
           </li>
         </ol>
+        <fieldset class="checks">
+          <legend>Stage overlays</legend>
+          <label class="check"><input id="liveShowSide" type="checkbox" checked> Show station side panel</label>
+          <label class="check"><input id="liveShowBottom" type="checkbox" checked> Show song info and DJ captions</label>
+        </fieldset>
         <p class="note"><b>Music rights:</b> YouTube checks live streams for copyrighted music and may mute, block or strike a stream that plays songs you do not have the rights to broadcast. Go live with your own music or music licensed for streaming.</p>
         <p class="hint" id="liveVoiceNote" hidden>Heads-up: the computer's built-in voice is not picked up by the stream. Viewers hear the DJ only when the AI voice is speaking.</p>
       </div>
